@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>花店连续扫码</title>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
+<style>
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui,-apple-system,sans-serif;background:#f5f8f2;color:#20372b}main{max-width:520px;margin:auto;padding:19px 16px 30px}h1,p{margin:0}h1{font-size:24px}header{display:flex;align-items:center;justify-content:space-between;margin:0 0 15px}.sub{font-size:13px;color:#61766a}.switch{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin:14px 0}button{border:0;border-radius:12px;padding:13px;font:600 15px system-ui;background:#e3eae1;color:#23412f;min-height:45px;cursor:pointer;touch-action:manipulation}button.on,.primary{background:#405b50;color:#fff}button:disabled{opacity:.45;cursor:not-allowed}.big{width:100%;margin-top:11px}.camera{border-radius:16px;background:#17241e;overflow:hidden;min-height:240px;display:grid;place-items:center;padding:4px}.camera #reader{width:100%;overflow:hidden;color:white}.result{background:white;border:1px solid #d6e1d5;border-radius:14px;padding:15px;margin-top:14px;min-height:98px;white-space:pre-line;overflow-wrap:anywhere}.result.good{background:#e3f3e8;border-color:#b9e0c5}.result.bad{color:#9b352e;background:#f9e6e1;border-color:#ecc5bb}.result.wait{background:#fff1d7;border-color:#f0d9aa}.controls{display:flex;gap:8px}.controls button{flex:1}.hidden{display:none!important}#modeLabel{font-weight:700;color:#44654e}.hint{margin:10px 0;color:#5c7463;font-size:13px}
+</style></head>
+<body><main><header><div><p class="sub">Flower Shop</p><h1>连续扫码</h1></div><button id="back">返回</button></header>
+<p id="connect" class="sub">正在连接库存系统…</p>
+<div class="switch"><button data-mode="IN">入库 +1</button><button data-mode="OUT">出库 −1</button><button data-mode="WASTE">报废 −1</button></div>
+<div class="camera"><div id="reader"></div></div><button id="start" class="primary big" disabled>开启后置相机</button><button id="stop" class="big hidden">暂停相机</button>
+<p class="hint"><span id="modeLabel"></span> 每次识别成功只记 1 个库存单位。重复扫描同款时，先移开条码约 1 秒，再重新对准。</p>
+<div id="result" class="result">请先开启相机。</div>
+<div class="controls" style="margin-top:10px"><button id="undo" disabled>撤销上一笔</button><button id="retry" class="hidden">重试未确认记录</button></div>
+<p class="hint">如相机无法开启，返回库存系统使用拍照识码或手动输入。只在收到服务器确认后才算记账成功。</p></main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),p=new URLSearchParams(location.hash.slice(1)),origin=p.get('origin')||'',nonce=p.get('nonce')||'';
+const trusted=/^https:\/\/(?:script\.google\.com|[A-Za-z0-9.-]+\.googleusercontent\.com)$/.test(origin)&&nonce.length>=16&&!!window.opener;
+let mode=['IN','OUT','WASTE'].includes(p.get('mode'))?p.get('mode'):'IN',ready=false,reader=null,running=false,starting=false,pending=null,timer=null,lastId=null,lastCode='',lastSeen=0,latched=false;
+const names={IN:'入库 +1',OUT:'出库 −1',WASTE:'报废 −1'};
+function uid(){return crypto.randomUUID?crypto.randomUUID():Array.from(crypto.getRandomValues(new Uint8Array(20)),n=>n.toString(16).padStart(2,'0')).join('')}
+function status(v,kind=''){const x=$('result');x.className='result '+kind;x.textContent=v;}
+function modeView(){document.querySelectorAll('[data-mode]').forEach(b=>{b.classList.toggle('on',b.dataset.mode===mode);b.disabled=!!pending;});$('modeLabel').textContent=names[mode]+'。';$('undo').disabled=!!pending||!lastId;}
+function beep(){try{navigator.vibrate?.(80);const Audio=window.AudioContext||window.webkitAudioContext;if(Audio){const a=new Audio(),o=a.createOscillator(),g=a.createGain();o.frequency.value=880;g.gain.value=.09;o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+.13);o.onended=()=>a.close();}}catch{}}
+function send(x){if(!trusted||!window.opener||window.opener.closed){status('库存主页面已关闭，请返回重新登录。','bad');return false;}window.opener.postMessage({...x,nonce},origin);return true;}
+function ask(x){pending=x;modeView();$('retry').classList.add('hidden');status('正在记账，请稍候…','wait');if(!send(x)){$('retry').classList.remove('hidden');return;}
+ clearTimeout(timer);timer=setTimeout(()=>{if(pending?.id===x.id){status('未收到确认。请重试同一请求，不要重新扫描。','wait');$('retry').classList.remove('hidden');}},15000);}
+function decoded(code){const now=Date.now();if(code===lastCode){lastSeen=now;if(latched)return;}else{lastCode=code;lastSeen=now;latched=false;}if(!ready||pending||!running)return;latched=true;ask({type:'record',id:uid(),code,kind:mode});}
+function missing(){if(latched&&Date.now()-lastSeen>900){latched=false;lastCode='';}}
+async function start(){if(!ready||running||starting)return;starting=true;$('start').disabled=true;try{if(!window.Html5Qrcode)throw Error('识码组件未加载，请检查网络。');reader=new Html5Qrcode('reader',{formatsToSupport:[Html5QrcodeSupportedFormats.QR_CODE,Html5QrcodeSupportedFormats.CODE_128,Html5QrcodeSupportedFormats.CODE_39,Html5QrcodeSupportedFormats.EAN_13,Html5QrcodeSupportedFormats.EAN_8,Html5QrcodeSupportedFormats.UPC_A,Html5QrcodeSupportedFormats.UPC_E,Html5QrcodeSupportedFormats.ITF]});await reader.start({facingMode:'environment'},{fps:10,qrbox:(w,h)=>({width:Math.floor(w*.88),height:Math.floor(h*.75)})},decoded,missing);running=true;$('start').classList.add('hidden');$('stop').classList.remove('hidden');status('相机已开启。将条码对准扫描区域。');}catch(e){reader=null;status('无法开启相机：'+String(e.message||e)+'。请检查相机权限或返回使用拍照识码。','bad');}finally{starting=false;$('start').disabled=!ready;}}
+async function stop(){if(reader&&running){try{await reader.stop();reader.clear();}catch{}running=false;reader=null;}$('start').classList.remove('hidden');$('stop').classList.add('hidden');$('start').disabled=!ready;}
+$('start').onclick=start;$('stop').onclick=stop;$('retry').onclick=()=>{if(pending)ask(pending);};$('undo').onclick=()=>{if(lastId&&!pending&&confirm('撤销上一笔扫码？'))ask({type:'undo',id:uid(),target:lastId});};
+$('back').onclick=async()=>{if(pending&&!confirm('还有未确认记录，离开可能无法重试。确定返回？'))return;await stop();try{window.opener.focus();window.close();}catch{}status('请切换回原库存网页。');};
+document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{if(!pending){mode=b.dataset.mode;modeView();status('已选择 '+names[mode]+'。请移开条码后再扫描。');}});
+window.addEventListener('message',e=>{if(!trusted||e.origin!==origin||e.source!==window.opener||e.data?.nonce!==nonce)return;const x=e.data;if(x.type==='readyAck'){ready=true;$('start').disabled=false;$('connect').textContent='已连接库存系统';return;}if(x.type!=='result'||!pending||x.id!==pending.id)return;clearTimeout(timer);const r=x.result;if(r.uncertain){status(r.error+'\n请重试同一请求。','wait');$('retry').classList.remove('hidden');return;}const original=pending;pending=null;$('retry').classList.add('hidden');if(r.ok){if(original.type==='record')lastId=r.id;else if(original.type==='undo')lastId=null;const item=r.product||{};status((r.duplicate?'已确认原流水，未重复记账':'记账成功')+'\n'+(item.name||'')+(item.spec?' / '+item.spec:'')+'\n库存：'+(item.stock??r.after??'')+' '+(item.unit||'')+(item.stock===0?' · 缺货':item.stock<=item.min?' · 需补货':''),'good');beep();}else status(r.error||'记账被拒绝。','bad');modeView();});
+modeView();if(trusted){send({type:'ready'});setTimeout(()=>{if(!ready)send({type:'ready'});},1000);setTimeout(()=>{if(!ready){$('connect').textContent='未连接，请返回库存网页重新打开扫码页面。';status('未连接主页面，不能记账。','bad');}},6000);}else{$('connect').textContent='请从库存网页打开本页。';status('安全连接未建立。直接打开此文件不能记账。','bad');}
+</script></body></html>
